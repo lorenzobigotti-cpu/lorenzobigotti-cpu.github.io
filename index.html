@@ -763,7 +763,11 @@ function openProfile() {
   if (window.aggiornaProfiloSheet) window.aggiornaProfiloSheet(window.utenteCorrente || null);
 }
 
-function openAdd(){document.getElementById('addOv').classList.add('show');}
+let _autocompleteInited = false;
+function openAdd(){
+  document.getElementById('addOv').classList.add('show');
+  if (!_autocompleteInited) { initAutocomplete(); _autocompleteInited = true; }
+}
 function closeOv(e,id){if(e.target.id===id)document.getElementById(id).classList.remove('show');}
 
 function showToast(msg, success=true) {
@@ -1100,8 +1104,6 @@ function initMap() {
   // Load markers after map init
   caricaBagni();
 
-  // Init Places Autocomplete on address field
-  initAutocomplete();
 }
 
 function initAutocomplete() {
