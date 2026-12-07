@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>PeeMap</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places&callback=initMap" async defer></script>
+<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places,marker&v=beta&callback=initMap" async defer></script>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -1105,16 +1105,26 @@ function initMap() {
 }
 
 function initAutocomplete() {
-  const input = document.getElementById('f-indirizzo');
-  if (!input || !google.maps.places) return;
+  const inputOld = document.getElementById('f-indirizzo');
+  if (!inputOld || !google.maps.places) return;
 
-  const autocomplete = new google.maps.places.Autocomplete(input, {
-    types: ['establishment', 'geocode'],
-    fields: ['geometry', 'formatted_address', 'address_components', 'name']
+  // Usa PlaceAutocompleteElement (nuova API)
+  const placeAuto = new google.maps.places.PlaceAutocompleteElement({
+    types: ['establishment', 'geocode']
   });
+  placeAuto.id = 'f-indirizzo-autocomplete';
+  placeAuto.style.width = '100%';
+  placeAuto.style.boxSizing = 'border-box';
 
-  input.addEventListener('input', () => {
-    // Reset coords when user types manually
+  // Sostituisci l'input originale con il nuovo elemento
+  inputOld.parentNode.replaceChild(placeAuto, inputOld);
+  // Mantieni un input hidden per compatibilità con il resto del codice
+  const hiddenInput = document.createElement('input');
+  hiddenInput.type = 'hidden';
+  hiddenInput.id = 'f-indirizzo';
+  placeAuto.parentNode.appendChild(hiddenInput);
+
+  placeAuto.addEventListener('input', () => {
     document.getElementById('f-lat').value = '';
     document.getElementById('f-lng').value = '';
     document.getElementById('f-citta').value = '';
@@ -1122,36 +1132,30 @@ function initAutocomplete() {
     document.getElementById('addr-hint').style.display = 'block';
   });
 
-  autocomplete.addListener('place_changed', () => {
-    const place = autocomplete.getPlace();
-    if (!place.geometry) return;
+  placeAuto.addEventListener('gmp-placeselect', async (event) => {
+    const place = event.place;
+    await place.fetchFields({ fields: ['location', 'formattedAddress', 'addressComponents', 'displayName'] });
 
-    // Extract lat/lng
-    const lat = place.geometry.location.lat();
-    const lng = place.geometry.location.lng();
+    const lat = place.location.lat();
+    const lng = place.location.lng();
     document.getElementById('f-lat').value = lat;
     document.getElementById('f-lng').value = lng;
+    hiddenInput.value = place.formattedAddress || place.displayName || '';
 
-    // Extract city from address components
     let citta = '';
-    if (place.address_components) {
-      for (const comp of place.address_components) {
+    if (place.addressComponents) {
+      for (const comp of place.addressComponents) {
         if (comp.types.includes('locality') || comp.types.includes('administrative_area_level_3')) {
-          citta = comp.long_name;
+          citta = comp.longText;
           break;
         }
       }
     }
     document.getElementById('f-citta').value = citta;
 
-    // Update address field with formatted address
-    input.value = place.formatted_address || place.name || input.value;
-
-    // Show confirmation
     document.getElementById('addr-hint').style.display = 'none';
     document.getElementById('addr-ok').style.display = 'block';
 
-    // Center map on selected place
     if (map) {
       map.setCenter({ lat, lng });
       map.setZoom(17);
@@ -1243,20 +1247,27 @@ function switchTab(tab, navEl) {
 
 // ── CERCA con Google Places Autocomplete ──
 function initCercaAutocomplete() {
-  const input = document.getElementById('cercaInput');
-  if (!input || !google.maps.places) return;
+  const inputOld = document.getElementById('cercaInput');
+  if (!inputOld || !google.maps.places) return;
 
-  cercaAutocomplete = new google.maps.places.Autocomplete(input, {
-    types: ['geocode', 'establishment'],
-    fields: ['geometry', 'formatted_address', 'name']
+  // Usa PlaceAutocompleteElement (nuova API)
+  const placeAuto = new google.maps.places.PlaceAutocompleteElement({
+    types: ['geocode', 'establishment']
   });
+  placeAuto.id = 'cercaInput-autocomplete';
+  placeAuto.style.width = '100%';
+  placeAuto.style.boxSizing = 'border-box';
+  placeAuto.setAttribute('placeholder', inputOld.getAttribute('placeholder') || 'Cerca bagni per luogo o città...');
 
-  cercaAutocomplete.addListener('place_changed', () => {
-    const place = cercaAutocomplete.getPlace();
-    if (!place.geometry) return;
+  inputOld.parentNode.replaceChild(placeAuto, inputOld);
+  cercaAutocomplete = placeAuto;
 
-    const lat = place.geometry.location.lat();
-    const lng = place.geometry.location.lng();
+  placeAuto.addEventListener('gmp-placeselect', async (event) => {
+    const place = event.place;
+    await place.fetchFields({ fields: ['location', 'formattedAddress', 'displayName'] });
+
+    const lat = place.location.lat();
+    const lng = place.location.lng();
 
     // Trova bagni nel raggio di 2km
     const risultati = tuttiBagni.filter(b => {
@@ -1273,11 +1284,12 @@ function initCercaAutocomplete() {
       map.setZoom(14);
     }
 
-    renderCercaRisultati(risultati, place.name || place.formatted_address);
+    renderCercaRisultati(risultati, place.displayName || place.formattedAddress);
   });
 
-  input.addEventListener('input', () => {
-    if (input.value === '') {
+  placeAuto.addEventListener('input', () => {
+    const val = placeAuto.value || '';
+    if (val === '') {
       document.getElementById('cercaRisultati').innerHTML = `
         <div class="salvati-empty">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -1286,27 +1298,27 @@ function initCercaAutocomplete() {
         </div>`;
     } else {
       // Ricerca immediata nei bagni esistenti mentre si digita
-      const q = input.value.toLowerCase();
+      const q = val.toLowerCase();
       const risultati = tuttiBagni.filter(b =>
         (b.nome||'').toLowerCase().includes(q) ||
         (b.citta||'').toLowerCase().includes(q) ||
         (b.indirizzo||'').toLowerCase().includes(q)
       ).map(b => { b._distanza = 0; return b; });
-      if (risultati.length > 0) renderCercaRisultati(risultati, input.value);
+      if (risultati.length > 0) renderCercaRisultati(risultati, val);
     }
   });
 
   // Cerca su invio con geocoding
-  input.addEventListener('keydown', (e) => {
+  placeAuto.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      cercaPerTesto(input.value);
+      cercaPerTesto(placeAuto.value || '');
     }
   });
 
   // Bottone cerca
   const cercaBtn = document.getElementById('cercaBtn');
-  if (cercaBtn) cercaBtn.addEventListener('click', () => cercaPerTesto(input.value));
+  if (cercaBtn) cercaBtn.addEventListener('click', () => cercaPerTesto(placeAuto.value || ''));
 }
 
 function cercaPerTesto(testo) {
