@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>PeeMap</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places,marker&v=beta&callback=initMap" async defer></script>
+<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places&callback=initMap" async defer></script>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -1105,22 +1105,16 @@ function initMap() {
 }
 
 function initAutocomplete() {
-  const inputOld = document.getElementById('f-indirizzo');
-  if (!inputOld || !google.maps.places) return;
+  const input = document.getElementById('f-indirizzo');
+  if (!input || !google.maps.places) return;
 
-  // Nascondi input originale, affianca PlaceAutocompleteElement
-  inputOld.style.display = 'none';
-
-  const placeAuto = new google.maps.places.PlaceAutocompleteElement({
-    types: ['establishment', 'geocode']
+  // Usa vecchia Autocomplete (compatibile con Safari/iOS)
+  const autocomplete = new google.maps.places.Autocomplete(input, {
+    types: ['establishment', 'geocode'],
+    fields: ['geometry', 'formatted_address', 'address_components', 'name']
   });
-  placeAuto.style.width = '100%';
-  placeAuto.style.boxSizing = 'border-box';
-  placeAuto.style.colorScheme = 'light';
-  inputOld.parentNode.insertBefore(placeAuto, inputOld.nextSibling);
 
-  placeAuto.addEventListener('input', () => {
-    inputOld.value = '';
+  input.addEventListener('input', () => {
     document.getElementById('f-lat').value = '';
     document.getElementById('f-lng').value = '';
     document.getElementById('f-citta').value = '';
@@ -1128,37 +1122,33 @@ function initAutocomplete() {
     document.getElementById('addr-hint').style.display = 'block';
   });
 
-  placeAuto.addEventListener('gmp-placeselect', async (event) => {
-    try {
-      const place = event.place;
-      await place.fetchFields({ fields: ['location', 'formattedAddress', 'addressComponents', 'displayName'] });
+  autocomplete.addListener('place_changed', () => {
+    const place = autocomplete.getPlace();
+    if (!place.geometry) return;
 
-      const lat = place.location.lat();
-      const lng = place.location.lng();
-      document.getElementById('f-lat').value = lat;
-      document.getElementById('f-lng').value = lng;
-      inputOld.value = place.formattedAddress || place.displayName || '';
+    const lat = place.geometry.location.lat();
+    const lng = place.geometry.location.lng();
+    document.getElementById('f-lat').value = lat;
+    document.getElementById('f-lng').value = lng;
 
-      let citta = '';
-      if (place.addressComponents) {
-        for (const comp of place.addressComponents) {
-          if (comp.types.includes('locality') || comp.types.includes('administrative_area_level_3')) {
-            citta = comp.longText;
-            break;
-          }
+    let citta = '';
+    if (place.address_components) {
+      for (const comp of place.address_components) {
+        if (comp.types.includes('locality') || comp.types.includes('administrative_area_level_3')) {
+          citta = comp.long_name;
+          break;
         }
       }
-      document.getElementById('f-citta').value = citta;
+    }
+    document.getElementById('f-citta').value = citta;
+    input.value = place.formatted_address || place.name || input.value;
 
-      document.getElementById('addr-hint').style.display = 'none';
-      document.getElementById('addr-ok').style.display = 'block';
+    document.getElementById('addr-hint').style.display = 'none';
+    document.getElementById('addr-ok').style.display = 'block';
 
-      if (map) {
-        map.setCenter({ lat, lng });
-        map.setZoom(17);
-      }
-    } catch(err) {
-      console.error('Errore selezione luogo:', err);
+    if (map) {
+      map.setCenter({ lat, lng });
+      map.setZoom(17);
     }
   });
 }
@@ -1247,53 +1237,40 @@ function switchTab(tab, navEl) {
 
 // ── CERCA con Google Places Autocomplete ──
 function initCercaAutocomplete() {
-  const inputOld = document.getElementById('cercaInput');
-  if (!inputOld || !google.maps.places) return;
+  const input = document.getElementById('cercaInput');
+  if (!input || !google.maps.places) return;
 
-  // Nascondi input originale, affianca PlaceAutocompleteElement
-  inputOld.style.display = 'none';
-
-  const placeAuto = new google.maps.places.PlaceAutocompleteElement({
-    types: ['geocode', 'establishment']
+  // Usa vecchia Autocomplete (compatibile con Safari/iOS)
+  cercaAutocomplete = new google.maps.places.Autocomplete(input, {
+    types: ['geocode', 'establishment'],
+    fields: ['geometry', 'formatted_address', 'name']
   });
-  placeAuto.style.width = '100%';
-  placeAuto.style.boxSizing = 'border-box';
-  placeAuto.style.colorScheme = 'light';
-  inputOld.parentNode.insertBefore(placeAuto, inputOld.nextSibling);
-  cercaAutocomplete = placeAuto;
 
-  placeAuto.addEventListener('gmp-placeselect', async (event) => {
-    try {
-      const place = event.place;
-      await place.fetchFields({ fields: ['location', 'formattedAddress', 'displayName'] });
+  cercaAutocomplete.addListener('place_changed', () => {
+    const place = cercaAutocomplete.getPlace();
+    if (!place.geometry) return;
 
-      const lat = place.location.lat();
-      const lng = place.location.lng();
+    const lat = place.geometry.location.lat();
+    const lng = place.geometry.location.lng();
 
-      // Trova bagni nel raggio di 2km
-      const risultati = tuttiBagni.filter(b => {
-        if (!b.lat || !b.lng) return false;
-        const dist = calcolaDistanza(lat, lng, parseFloat(b.lat), parseFloat(b.lng));
-        b._distanza = dist;
-        return dist <= 2000;
-      });
-      risultati.sort((a, b) => a._distanza - b._distanza);
+    const risultati = tuttiBagni.filter(b => {
+      if (!b.lat || !b.lng) return false;
+      const dist = calcolaDistanza(lat, lng, parseFloat(b.lat), parseFloat(b.lng));
+      b._distanza = dist;
+      return dist <= 2000;
+    });
+    risultati.sort((a, b) => a._distanza - b._distanza);
 
-      // Centra mappa
-      if (map) {
-        map.setCenter({ lat, lng });
-        map.setZoom(14);
-      }
-
-      renderCercaRisultati(risultati, place.displayName || place.formattedAddress);
-    } catch(err) {
-      console.error('Errore selezione luogo cerca:', err);
+    if (map) {
+      map.setCenter({ lat, lng });
+      map.setZoom(14);
     }
+
+    renderCercaRisultati(risultati, place.name || place.formatted_address);
   });
 
-  placeAuto.addEventListener('input', () => {
-    const val = placeAuto.value || '';
-    if (val === '') {
+  input.addEventListener('input', () => {
+    if (input.value === '') {
       document.getElementById('cercaRisultati').innerHTML = `
         <div class="salvati-empty">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -1301,28 +1278,25 @@ function initCercaAutocomplete() {
           <div class="salvati-empty-sub">Scrivi una città o un indirizzo per trovare bagni vicini</div>
         </div>`;
     } else {
-      // Ricerca immediata nei bagni esistenti mentre si digita
-      const q = val.toLowerCase();
+      const q = input.value.toLowerCase();
       const risultati = tuttiBagni.filter(b =>
         (b.nome||'').toLowerCase().includes(q) ||
         (b.citta||'').toLowerCase().includes(q) ||
         (b.indirizzo||'').toLowerCase().includes(q)
       ).map(b => { b._distanza = 0; return b; });
-      if (risultati.length > 0) renderCercaRisultati(risultati, val);
+      if (risultati.length > 0) renderCercaRisultati(risultati, input.value);
     }
   });
 
-  // Cerca su invio con geocoding
-  placeAuto.addEventListener('keydown', (e) => {
+  input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      cercaPerTesto(placeAuto.value || '');
+      cercaPerTesto(input.value);
     }
   });
 
-  // Bottone cerca
   const cercaBtn = document.getElementById('cercaBtn');
-  if (cercaBtn) cercaBtn.addEventListener('click', () => cercaPerTesto(placeAuto.value || ''));
+  if (cercaBtn) cercaBtn.addEventListener('click', () => cercaPerTesto(input.value));
 }
 
 function cercaPerTesto(testo) {
