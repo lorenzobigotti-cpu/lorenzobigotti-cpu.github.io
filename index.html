@@ -395,6 +395,22 @@
   .loc-card-btn{width:100%;padding:0.85rem;border-radius:12px;background:var(--blue);color:#fff;font-family:Inter,sans-serif;font-size:0.875rem;font-weight:700;cursor:pointer;border:none;box-shadow:0 4px 12px rgba(37,99,235,0.25);margin-bottom:0.5rem;}
   .loc-card-skip{font-size:0.78rem;color:var(--text3);cursor:pointer;padding:0.3rem;}
 
+  /* ── BANNER SCHERMATA HOME ── */
+  .inst{position:fixed;left:50%;bottom:calc(4.6rem + env(safe-area-inset-bottom));width:calc(100% - 1.5rem);max-width:400px;background:#fff;border:1px solid var(--border);border-radius:18px;padding:1rem;box-shadow:0 12px 36px rgba(0,0,0,0.22);z-index:300;opacity:0;visibility:hidden;transform:translate(-50%,24px);transition:opacity 0.3s,transform 0.3s,visibility 0.3s;}
+  .inst.show{opacity:1;visibility:visible;transform:translate(-50%,0);}
+  .inst-testa{display:flex;align-items:center;gap:0.75rem;}
+  .inst-testa img{width:44px;height:44px;border-radius:11px;flex-shrink:0;}
+  .inst-titolo{font-size:0.92rem;font-weight:800;color:var(--text);}
+  .inst-sotto{font-size:0.76rem;color:var(--text2);margin-top:1px;}
+  .inst-x{margin-left:auto;align-self:flex-start;width:36px;height:36px;margin-top:-0.4rem;margin-right:-0.4rem;background:none;border:none;font-size:1.3rem;line-height:1;color:var(--text2);cursor:pointer;flex-shrink:0;}
+  .inst-passi{list-style:none;margin:0.8rem 0 0;padding:0;}
+  .inst-passi li{display:flex;align-items:center;gap:0.6rem;padding:0.32rem 0;font-size:0.84rem;line-height:1.35;color:var(--text);}
+  .inst-num{width:22px;height:22px;border-radius:50%;background:var(--blue);color:#fff;font-size:0.72rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+  .inst-ico{display:inline-flex;vertical-align:-5px;width:22px;height:22px;border-radius:6px;background:var(--blue-light);align-items:center;justify-content:center;margin:0 1px;}
+  .inst-ico svg{width:15px;height:15px;stroke:var(--blue);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .inst-nota{font-size:0.72rem;color:var(--text2);margin-top:0.35rem;}
+  .inst-btn{width:100%;margin-top:0.75rem;padding:0.7rem;border-radius:11px;background:var(--blue);color:#fff;border:none;font-family:Inter,sans-serif;font-size:0.85rem;font-weight:700;cursor:pointer;}
+
   /* ── REVIEW POPUP ── */
   .rev-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.45);backdrop-filter:blur(3px);z-index:800;display:flex;align-items:flex-end;opacity:0;pointer-events:none;transition:opacity 0.3s;}
   .rev-overlay.show{opacity:1;pointer-events:all;}
@@ -1809,24 +1825,24 @@ function portaMiLi(bagno) {
 
 
 function controllaLocalizzazione() {
-  if (!navigator.geolocation) return;
+  if (!navigator.geolocation) { proponiInstallazione(); return; }
   // Se l'utente ha già visto il popup e scelto, non mostrarlo più
-  if (localStorage.getItem('peemap_loc_asked')) return;
+  if (localStorage.getItem('peemap_loc_asked')) { proponiInstallazione(); return; }
   navigator.permissions.query({ name: 'geolocation' }).then(result => {
-    if (result.state === 'granted') return; // posizione già attiva, nessun popup
+    if (result.state === 'granted') { proponiInstallazione(); return; } // posizione già attiva, nessun popup
     if (result.state === 'denied') {
       // Permesso negato: mostra popup con istruzioni specifiche
       setTimeout(() => mostraLocPopup(true), 1500);
     } else {
       // 'prompt': chiedi direttamente, se rifiuta mostra istruzioni
       navigator.geolocation.getCurrentPosition(
-        () => {}, // concesso, tutto ok
+        () => proponiInstallazione(), // concesso, tutto ok
         () => setTimeout(() => mostraLocPopup(true), 1500)
       );
     }
   }).catch(() => {
     navigator.geolocation.getCurrentPosition(
-      () => {},
+      () => proponiInstallazione(),
       () => setTimeout(() => mostraLocPopup(false), 1500)
     );
   });
@@ -1861,8 +1877,12 @@ function richiediPosizione() {
         map.setZoom(16);
       }
       centraSuPosizione();
+      proponiInstallazione();
     },
-    () => showToast('Attiva la posizione nelle impostazioni del telefono')
+    () => {
+      showToast('Attiva la posizione nelle impostazioni del telefono');
+      proponiInstallazione();
+    }
   );
 }
 
@@ -1878,6 +1898,124 @@ function condividi(bagno) {
   } else {
     navigator.clipboard.writeText(testo).then(() => showToast('Link copiato!'));
   }
+}
+
+// ── BANNER "AGGIUNGI ALLA SCHERMATA HOME" ──
+// Compare solo su telefoni e tablet, dopo la richiesta della posizione.
+// Mai se PeeMap e' aperta dall'icona sulla home; "Fatto" lo spegne per sempre,
+// la X lo fa tornare dopo INST_GIORNI giorni.
+const INST_KEY = 'peemap_installa';
+const INST_GIORNI = 7;
+let deferredPrompt = null; // finestra di installazione di Chrome (solo Android)
+
+const apertaDaIcona = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+if (apertaDaIcona) localStorage.setItem(INST_KEY, 'fatto');
+
+window.addEventListener('beforeinstallprompt', e => {
+  if (!tipoTelefono()) return;
+  e.preventDefault();
+  deferredPrompt = e;
+  if (document.getElementById('installBanner').classList.contains('show')) riempiBannerInstalla();
+});
+
+window.addEventListener('appinstalled', () => {
+  chiudiBannerInstalla(true);
+  showToast('PeeMap è sulla tua schermata Home! 🎉');
+});
+
+function tipoTelefono() {
+  const ua = navigator.userAgent;
+  // Browser dentro altre app: da li' non si puo' aggiungere alla home
+  if (/Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Line\/|; wv\)/.test(ua)) return null;
+  if (/Android/.test(ua)) return 'android';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ipad';
+  if (/iPhone|iPod/.test(ua)) return 'iphone';
+  return null;
+}
+
+function proponiInstallazione() {
+  if (apertaDaIcona || !tipoTelefono()) return;
+  const stato = localStorage.getItem(INST_KEY);
+  if (stato === 'fatto') return;
+  if (stato && Date.now() - Number(stato) < INST_GIORNI * 86400000) return;
+  // Aspetta la fine dello splash
+  setTimeout(mostraBannerInstalla, Math.max(1200, 3500 - performance.now()));
+}
+
+function mostraBannerInstalla() {
+  // Non sovrapporsi ad altre finestre: riprova tra poco
+  if (tabCorrente !== 'mappa' || document.querySelector('.overlay.show,.loc-overlay.show,.rev-overlay.show')) {
+    setTimeout(mostraBannerInstalla, 3000);
+    return;
+  }
+  if (localStorage.getItem(INST_KEY) === 'fatto') return;
+  riempiBannerInstalla();
+  document.getElementById('installBanner').classList.add('show');
+}
+
+function istruzioniHome() {
+  const ico = d => `<span class="inst-ico"><svg viewBox="0 0 24 24">${d}</svg></span>`;
+  const condividi = ico('<path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/>');
+  const righe = ico('<path d="M4 7h16M4 12h16M4 17h10"/>');
+  const punti = ico('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>');
+  const puntiV = ico('<path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3.5"/>');
+  const giu = ico('<path d="M6 9l6 6 6-6"/>');
+  const piu = ico('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/>');
+  const ua = navigator.userAgent;
+  const tipo = tipoTelefono();
+
+  if (tipo === 'android') {
+    return { passi: [
+      `Apri il menu del browser ${puntiV}`,
+      `Tocca <strong>Aggiungi a schermata Home</strong>`,
+      `Conferma con <strong>Installa</strong> o <strong>Aggiungi</strong>`
+    ] };
+  }
+
+  const passo2 = `Scorri o tocca ${giu}, poi ${piu} <strong>Aggiungi alla schermata Home</strong>`;
+  const passo3 = `Tocca <strong>Aggiungi</strong> in alto a destra`;
+  const versione = Number((ua.match(/Version\/(\d+)/) || [])[1]);
+  const altroBrowser = /CriOS|FxiOS|EdgiOS|OPT\/|GSA\//.test(ua);
+  const nota = `Vedi già il tasto ${condividi}? Tocca quello e vai al punto 2.`;
+
+  if (tipo === 'iphone' && !altroBrowser && versione >= 27)
+    return { passi: [`Tocca ${righe} accanto all'indirizzo, poi ${condividi} <strong>Condividi</strong>`, passo2, passo3], nota };
+  if (tipo === 'iphone' && !altroBrowser && versione === 26)
+    return { passi: [`Tocca ${punti} accanto all'indirizzo, poi ${condividi} <strong>Condividi</strong>`, passo2, passo3], nota };
+  return { passi: [`Tocca ${condividi} <strong>Condividi</strong> nel browser`, passo2, passo3] };
+}
+
+function riempiBannerInstalla() {
+  const corpo = document.getElementById('instCorpo');
+  const btn = document.getElementById('instBtn');
+  if (deferredPrompt) {
+    // Android con Chrome: basta un tocco
+    corpo.innerHTML = '';
+    btn.textContent = 'Aggiungi alla schermata Home';
+    btn.onclick = installaPWA;
+    return;
+  }
+  const { passi, nota } = istruzioniHome();
+  corpo.innerHTML = '<ol class="inst-passi">' +
+    passi.map((p, i) => `<li><span class="inst-num">${i + 1}</span><span>${p}</span></li>`).join('') +
+    '</ol>' + (nota ? `<div class="inst-nota">${nota}</div>` : '');
+  btn.textContent = "Fatto, l'ho aggiunta!";
+  btn.onclick = () => chiudiBannerInstalla(true);
+}
+
+async function installaPWA() {
+  const richiesta = deferredPrompt;
+  if (!richiesta) return;
+  deferredPrompt = null; // si puo' usare una volta sola
+  richiesta.prompt();
+  const { outcome } = await richiesta.userChoice;
+  chiudiBannerInstalla(outcome === 'accepted');
+}
+
+function chiudiBannerInstalla(fatto) {
+  document.getElementById('installBanner').classList.remove('show');
+  if (localStorage.getItem(INST_KEY) !== 'fatto')
+    localStorage.setItem(INST_KEY, fatto ? 'fatto' : String(Date.now()));
 }
 
 // Avvio
@@ -1901,7 +2039,7 @@ aggiornaBadgeNotifiche();
       <strong>Attiva la posizione</strong> e abilitala per il browser che stai utilizzando 😊
     </div>
     <button class="loc-card-btn" onclick="richiediPosizione()">Attiva la posizione</button>
-    <div class="loc-card-skip" onclick="chiudiLocPopup()">Continua senza posizione</div>
+    <div class="loc-card-skip" onclick="chiudiLocPopup();proponiInstallazione()">Continua senza posizione</div>
   </div>
 </div>
 
@@ -1994,18 +2132,17 @@ aggiornaBadgeNotifiche();
 
 
 <!-- INSTALL BANNER -->
-<div id="installBanner" style="display:none;position:fixed;bottom:5rem;left:50%;transform:translateX(-50%);width:calc(100% - 2rem);max-width:390px;background:#fff;border:1px solid var(--border);border-radius:16px;padding:1rem;box-shadow:0 8px 24px rgba(0,0,0,0.12);z-index:300;align-items:center;gap:0.85rem;">
-  <div style="width:44px;height:44px;border-radius:12px;background:var(--blue);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-    <svg viewBox="0 0 24 28" xmlns="http://www.w3.org/2000/svg" style="width:24px;height:24px;"><path d="M12 1C6.5 1 2 5.5 2 11c0 7 10 17 10 17s10-10 10-17C22 5.5 17.5 1 12 1z" fill="white"/></svg>
+<div class="inst" id="installBanner" role="dialog" aria-labelledby="instTitolo">
+  <div class="inst-testa">
+    <img src="/icons/icon-192.png" alt="">
+    <div>
+      <div class="inst-titolo" id="instTitolo">Usa PeeMap come un'app</div>
+      <div class="inst-sotto">Mettila sulla schermata Home</div>
+    </div>
+    <button class="inst-x" onclick="chiudiBannerInstalla(false)" aria-label="Chiudi">&times;</button>
   </div>
-  <div style="flex:1;">
-    <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.15rem;">Installa PeeMap</div>
-    <div style="font-size:0.75rem;color:var(--text2);">Aggiungila alla home per usarla come un'app vera!</div>
-  </div>
-  <div style="display:flex;flex-direction:column;gap:0.4rem;">
-    <button onclick="installaPWA()" style="padding:0.45rem 0.85rem;border-radius:8px;background:var(--blue);color:#fff;border:none;font-family:Inter,sans-serif;font-size:0.78rem;font-weight:600;cursor:pointer;white-space:nowrap;">Installa</button>
-    <button onclick="chiudiBanner()" style="padding:0.45rem 0.85rem;border-radius:8px;background:var(--bg);color:var(--text2);border:1px solid var(--border);font-family:Inter,sans-serif;font-size:0.78rem;cursor:pointer;">Non ora</button>
-  </div>
+  <div id="instCorpo"></div>
+  <button class="inst-btn" id="instBtn"></button>
 </div>
 
 <script>
@@ -2037,42 +2174,6 @@ async function richiediNotifiche() {
   }, 30000);
 }
 
-// ── INSTALL BANNER ──
-let deferredPrompt = null;
-
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  deferredPrompt = e;
-  // Mostra banner dopo 60 secondi
-  setTimeout(() => mostraBannerInstalla(), 60000);
-});
-
-function mostraBannerInstalla() {
-  if (!deferredPrompt) return;
-  const banner = document.getElementById('installBanner');
-  if (banner) banner.style.display = 'flex';
-}
-
-function installaPWA() {
-  if (!deferredPrompt) return;
-  deferredPrompt.prompt();
-  deferredPrompt.userChoice.then(result => {
-    if (result.outcome === 'accepted') {
-      showToast('PeeMap installata! Cercala sulla home 🎉');
-    }
-    deferredPrompt = null;
-    document.getElementById('installBanner').style.display = 'none';
-  });
-}
-
-function chiudiBanner() {
-  document.getElementById('installBanner').style.display = 'none';
-}
-
-window.addEventListener('appinstalled', () => {
-  showToast('PeeMap installata con successo! 🎉');
-  deferredPrompt = null;
-});
 </script>
 
 <script>
