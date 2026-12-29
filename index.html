@@ -578,7 +578,7 @@
     <div class="sh-handle"></div>
     <div class="add-body">
       <div class="add-title">Aggiungi un bagno</div>
-      <div class="fl"><label>Nome del luogo</label><input class="finput" id="f-nome" type="text" placeholder="Es. Bar Centrale"></div>
+      <div class="fl"><label>Nome del luogo</label><input class="finput" id="f-nome" type="text" maxlength="100" placeholder="Es. Bar Centrale"></div>
       <div class="fl">
         <button type="button" onclick="usaGeolocalizzazione()" id="geoBtn" style="width:100%;padding:0.65rem;border-radius:8px;background:var(--blue-light);border:1.5px solid var(--blue);color:var(--blue);font-family:Inter,sans-serif;font-size:0.82rem;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:0.4rem;">
           <svg viewBox="0 0 24 24" style="width:15px;height:15px;stroke:var(--blue);fill:none;stroke-width:2;"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8" stroke-dasharray="2 2" opacity="0.4"/></svg>
@@ -627,8 +627,8 @@
           <button class="tog" style="flex:1 1 calc(50% - 0.2rem);" id="svc-asciugamani" onclick="this.classList.toggle('on')">Asciugamani</button>
         </div>
       </div>
-      <div class="fl"><label>Orario (opzionale)</label><input class="finput" id="f-orario" type="text" placeholder="Es. 8:00–20:00"></div>
-      <div class="fl"><label>Recensione</label><textarea class="finput" id="f-recensione" rows="3" placeholder="Descrivi la tua esperienza..." style="resize:none;"></textarea></div>
+      <div class="fl"><label>Orario (opzionale)</label><input class="finput" id="f-orario" type="text" maxlength="60" placeholder="Es. 8:00–20:00"></div>
+      <div class="fl"><label>Recensione</label><textarea class="finput" id="f-recensione" maxlength="1000" rows="3" placeholder="Descrivi la tua esperienza..." style="resize:none;"></textarea></div>
       <button class="sbtn" id="submitBtn" onclick="doSubmit()">Aggiungi a PeeMap</button>
     </div>
   </div>
@@ -847,11 +847,15 @@ async function doSubmit() {
   });
 
   try {
-    await fetch(`${API}?${params.toString()}`);
-    document.getElementById('addOv').classList.remove('show');
-    showToast('Bagno aggiunto con successo!');
-    resetFormAggiunta();
-    await caricaBagni(); // ricarica lista
+    const esito = await (await fetch(`${API}?${params.toString()}`)).json();
+    if (esito.success) {
+      document.getElementById('addOv').classList.remove('show');
+      showToast('Bagno aggiunto con successo!');
+      resetFormAggiunta();
+      await caricaBagni(); // ricarica lista
+    } else {
+      showToast(esito.error || 'Errore. Riprova tra poco.'); // il form resta compilato
+    }
   } catch(e) {
     showToast('Errore. Riprova tra poco.');
   }
@@ -1776,7 +1780,13 @@ async function submitRevPopup() {
     accessibile: revData.accessibile_rev || '',
     testo: commento
   });
-  try { await fetch(`${API}?${params.toString()}`); } catch(e) {}
+  try {
+    const esito = await (await fetch(`${API}?${params.toString()}`)).json();
+    if (!esito.success) { showToast(esito.error || 'Errore. Riprova tra poco.'); return; }
+  } catch(e) {
+    showToast('Recensione non inviata. Riprova tra poco.');
+    return;
+  }
   marcaRecensito(revData.bagnoId);
   closeRevPopup();
   showToast('Recensione inviata, grazie! 🙏');
@@ -2131,7 +2141,7 @@ aggiornaBadgeNotifiche();
     <div class="rev-step" id="revStep3">
       <div class="rev-title" style="margin-bottom:0.5rem;">Vuoi aggiungere altro?</div>
       <div class="rev-sub" style="margin-bottom:0.9rem;">Opzionale — bastano anche 5 parole 😄</div>
-      <textarea class="rev-textarea" id="revComment" rows="3" placeholder="Es. Molto pulito, carta presente, consigliato!"></textarea>
+      <textarea class="rev-textarea" id="revComment" maxlength="1000" rows="3" placeholder="Es. Molto pulito, carta presente, consigliato!"></textarea>
       <button class="sbtn" onclick="submitRevPopup()">Invia recensione</button>
       <div class="rev-skip" onclick="closeRevPopup()">Salta</div>
     </div>
