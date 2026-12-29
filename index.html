@@ -1982,6 +1982,8 @@ function istruzioniHome() {
     return { passi: [`Tocca ${righe} accanto all'indirizzo, poi ${condividi} <strong>Condividi</strong>`, passo2, passo3], nota };
   if (tipo === 'iphone' && !altroBrowser && versione === 26)
     return { passi: [`Tocca ${punti} accanto all'indirizzo, poi ${condividi} <strong>Condividi</strong>`, passo2, passo3], nota };
+  if (tipo === 'iphone' && !altroBrowser && versione)
+    return { passi: [`Tocca ${condividi} <strong>in basso al centro</strong>`, `Scorri in giù e tocca ${piu} <strong>Aggiungi alla schermata Home</strong>`, passo3] };
   return { passi: [`Tocca ${condividi} <strong>Condividi</strong> nel browser`, passo2, passo3] };
 }
 
