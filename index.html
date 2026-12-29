@@ -13,7 +13,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>PeeMap</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places&callback=initMap" async defer></script>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -320,12 +319,14 @@
 
 
 
-  .pac-container{z-index:99999!important;border-radius:10px;border:1px solid var(--border);box-shadow:var(--shadow);font-family:'Inter',sans-serif;margin-top:2px;max-width:430px;}
-  .pac-item{padding:0.5rem 0.85rem;font-size:0.85rem;cursor:pointer;border-top:1px solid var(--border);}
-  .pac-item:first-child{border-top:none;}
-  .pac-item:hover{background:var(--bg);}
-  .pac-item-query{font-weight:600;color:var(--text);}
-  .pac-matched{color:var(--blue);}
+  .ac-wrap{position:relative;}
+  .ac-lista{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:99999;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.15);max-height:325px;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+  .ac-lista[hidden]{display:none;}
+  .ac-voce{padding:0.7rem 0.85rem;border-bottom:1px solid var(--border);cursor:pointer;color:var(--text);-webkit-tap-highlight-color:transparent;}
+  .ac-voce:hover,.ac-voce.attiva{background:var(--bg);}
+  .ac-nome{font-size:0.88rem;font-weight:600;}
+  .ac-zona{font-size:0.75rem;color:var(--text2);margin-top:2px;}
+  .ac-nota{padding:0.4rem 0.85rem;font-size:0.68rem;color:var(--text2);text-align:right;}
 
   .map-loc-btn{
     position:absolute;bottom:12px;left:12px;z-index:10;
@@ -495,7 +496,7 @@
   <div style="background:#fff;padding:1rem 1rem 0.85rem;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:50;margin-top:60px;">
     <div style="font-size:1rem;font-weight:800;margin-bottom:0.65rem;">Cerca</div>
     <div style="display:flex;gap:0.5rem;">
-      <div class="srch" style="margin:0;flex:1;">
+      <div class="srch ac-wrap" style="margin:0;flex:1;">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input type="text" id="cercaInput" placeholder="Cerca bagni per luogo o città..." autocomplete="off">
       </div>
@@ -576,7 +577,7 @@
       </div>
       <div class="fl">
         <label>Indirizzo <span style="color:var(--red);font-size:0.8rem;">* cerca e seleziona dal menu</span></label>
-        <input class="finput" id="f-indirizzo" type="text" placeholder="Es. Villa Borghese, Roma..." autocomplete="off">
+        <div class="ac-wrap"><input class="finput" id="f-indirizzo" type="text" placeholder="Es. Villa Borghese, Roma..." autocomplete="off"></div>
         <input type="hidden" id="f-citta">
         <input type="hidden" id="f-lat">
         <input type="hidden" id="f-lng">
@@ -1104,14 +1105,129 @@ function initMap() {
   initAutocomplete();
 }
 
+// ── TENDINA SUGGERIMENTI (Places API New) ──
+async function chiediSuggerimenti(testo, token) {
+  const { AutocompleteSuggestion } = await google.maps.importLibrary('places');
+  const richiesta = { input: testo, language: 'it', region: 'it', sessionToken: token };
+  if (posUtenteCorrente) richiesta.locationBias = { center: posUtenteCorrente, radius: 50000 };
+  const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions(richiesta);
+  return suggestions.map(s => s.placePrediction).filter(Boolean);
+}
+
+async function nuovoTokenPlaces() {
+  const { AutocompleteSessionToken } = await google.maps.importLibrary('places');
+  return new AutocompleteSessionToken();
+}
+
+// Collega una tendina a un campo. onScelta riceve (place, nome).
+function creaTendina(input, campi, onScelta) {
+  const lista = document.createElement('div');
+  lista.className = 'ac-lista';
+  lista.hidden = true;
+  input.parentElement.appendChild(lista);
+
+  let token = null, timer = null, giro = 0, attiva = -1;
+
+  function chiudi() {
+    lista.hidden = true;
+    lista.replaceChildren();
+    attiva = -1;
+  }
+  // Chiude e scarta anche le richieste ancora in viaggio
+  function annulla() {
+    clearTimeout(timer);
+    giro++;
+    chiudi();
+  }
+  function riga(classe, testo) {
+    const el = document.createElement('div');
+    el.className = classe;
+    el.textContent = testo;
+    return el;
+  }
+
+  async function scegli(previsione) {
+    annulla();
+    const mio = giro;
+    const nome = previsione.mainText ? previsione.mainText.toString() : previsione.text.toString();
+    input.value = previsione.text.toString();
+    input.blur();
+    token = null; // la sessione Google finisce con la scelta
+    try {
+      const place = previsione.toPlace();
+      await place.fetchFields({ fields: campi });
+      if (mio !== giro) return; // nel frattempo l'utente ha riscritto
+      if (!place.location) throw new Error('luogo senza coordinate');
+      onScelta(place, nome);
+    } catch (e) {
+      console.error('Dettagli luogo:', e);
+      showToast('Errore nel caricare il luogo. Riprova.');
+    }
+  }
+
+  async function aggiorna(testo, mio) {
+    try {
+      if (!token) token = await nuovoTokenPlaces();
+      const previsioni = await chiediSuggerimenti(testo, token);
+      if (mio !== giro) return; // risposta vecchia
+      chiudi();
+      previsioni.forEach(p => {
+        const voce = riga('ac-voce', '');
+        voce.appendChild(riga('ac-nome', p.mainText ? p.mainText.toString() : p.text.toString()));
+        if (p.secondaryText) voce.appendChild(riga('ac-zona', p.secondaryText.toString()));
+        voce.addEventListener('click', () => scegli(p));
+        lista.appendChild(voce);
+      });
+      lista.appendChild(riga('ac-nota', previsioni.length ? 'Google Maps' : 'Nessun luogo trovato'));
+      lista.hidden = false;
+    } catch (e) {
+      console.error('Suggerimenti:', e);
+      if (mio !== giro) return;
+      chiudi();
+      lista.appendChild(riga('ac-nota', 'Suggerimenti non disponibili, riprova'));
+      lista.hidden = false;
+    }
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const mio = ++giro;
+    const testo = input.value.trim();
+    if (testo.length < 3) { chiudi(); return; }
+    timer = setTimeout(() => aggiorna(testo, mio), 300);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (lista.hidden) return;
+    const voci = lista.querySelectorAll('.ac-voce');
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && voci.length) {
+      e.preventDefault();
+      attiva = (attiva + (e.key === 'ArrowDown' ? 1 : -1) + voci.length) % voci.length;
+      voci.forEach((v, i) => v.classList.toggle('attiva', i === attiva));
+      voci[attiva].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && attiva >= 0) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      voci[attiva].click();
+    } else if (e.key === 'Escape') {
+      annulla();
+    }
+  });
+
+  // Scorrere la tendina non deve trascinare il pannello "Aggiungi un bagno"
+  ['touchstart', 'touchmove', 'touchend'].forEach(t =>
+    lista.addEventListener(t, e => e.stopPropagation(), { passive: true }));
+
+  document.addEventListener('click', (e) => {
+    if (e.target !== input && !lista.contains(e.target)) chiudi();
+  });
+
+  return { annulla };
+}
+
 function initAutocomplete() {
   const input = document.getElementById('f-indirizzo');
   if (!input || !google.maps.places) return;
-
-  const autocomplete = new google.maps.places.Autocomplete(input, {
-    types: ['establishment', 'geocode'],
-    fields: ['geometry', 'formatted_address', 'address_components', 'name']
-  });
 
   input.addEventListener('input', () => {
     // Reset coords when user types manually
@@ -1122,30 +1238,18 @@ function initAutocomplete() {
     document.getElementById('addr-hint').style.display = 'block';
   });
 
-  autocomplete.addListener('place_changed', () => {
-    const place = autocomplete.getPlace();
-    if (!place.geometry) return;
-
-    // Extract lat/lng
-    const lat = place.geometry.location.lat();
-    const lng = place.geometry.location.lng();
+  creaTendina(input, ['location', 'formattedAddress', 'addressComponents'], (place) => {
+    const lat = place.location.lat();
+    const lng = place.location.lng();
     document.getElementById('f-lat').value = lat;
     document.getElementById('f-lng').value = lng;
 
     // Extract city from address components
-    let citta = '';
-    if (place.address_components) {
-      for (const comp of place.address_components) {
-        if (comp.types.includes('locality') || comp.types.includes('administrative_area_level_3')) {
-          citta = comp.long_name;
-          break;
-        }
-      }
-    }
-    document.getElementById('f-citta').value = citta;
+    const comp = (place.addressComponents || []).find(c =>
+      c.types.includes('locality') || c.types.includes('administrative_area_level_3'));
+    document.getElementById('f-citta').value = comp ? comp.longText : '';
 
-    // Update address field with formatted address
-    input.value = place.formatted_address || place.name || input.value;
+    input.value = place.formattedAddress || input.value;
 
     // Show confirmation
     document.getElementById('addr-hint').style.display = 'none';
@@ -1242,42 +1346,40 @@ function switchTab(tab, navEl) {
 }
 
 // ── CERCA con Google Places Autocomplete ──
+function mostraBagniVicino(lat, lng, zona) {
+  // Trova bagni nel raggio di 2km
+  const risultati = tuttiBagni.filter(b => {
+    if (!b.lat || !b.lng) return false;
+    b._distanza = calcolaDistanza(lat, lng, parseFloat(b.lat), parseFloat(b.lng));
+    return b._distanza <= 2000;
+  });
+  risultati.sort((a, b) => a._distanza - b._distanza);
+
+  // Centra mappa
+  if (map) {
+    map.setCenter({ lat, lng });
+    map.setZoom(14);
+  }
+  renderCercaRisultati(risultati, zona);
+}
+
 function initCercaAutocomplete() {
   const input = document.getElementById('cercaInput');
-  if (!input || !google.maps.places) return;
+  if (cercaAutocomplete || !input || !google.maps.places) return;
 
-  cercaAutocomplete = new google.maps.places.Autocomplete(input, {
-    types: ['geocode', 'establishment'],
-    fields: ['geometry', 'formatted_address', 'name']
-  });
-
-  cercaAutocomplete.addListener('place_changed', () => {
-    const place = cercaAutocomplete.getPlace();
-    if (!place.geometry) return;
-
-    const lat = place.geometry.location.lat();
-    const lng = place.geometry.location.lng();
-
-    // Trova bagni nel raggio di 2km
-    const risultati = tuttiBagni.filter(b => {
-      if (!b.lat || !b.lng) return false;
-      const dist = calcolaDistanza(lat, lng, parseFloat(b.lat), parseFloat(b.lng));
-      b._distanza = dist;
-      return dist <= 2000;
-    });
-    risultati.sort((a, b) => a._distanza - b._distanza);
-
-    // Centra mappa
-    if (map) {
-      map.setCenter({ lat, lng });
-      map.setZoom(14);
-    }
-
-    renderCercaRisultati(risultati, place.name || place.formatted_address);
+  cercaAutocomplete = creaTendina(input, ['location'], (place, nome) => {
+    mostraBagniVicino(place.location.lat(), place.location.lng(), nome);
   });
 
   input.addEventListener('input', () => {
-    if (input.value === '') {
+    const q = input.value.trim().toLowerCase();
+    // Ricerca immediata nei bagni esistenti mentre si digita
+    const risultati = q.length < 3 ? [] : tuttiBagni.filter(b =>
+      (b.nome||'').toLowerCase().includes(q) ||
+      (b.citta||'').toLowerCase().includes(q) ||
+      (b.indirizzo||'').toLowerCase().includes(q)
+    );
+    if (risultati.length === 0) {
       document.getElementById('cercaRisultati').innerHTML = `
         <div class="salvati-empty">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -1285,14 +1387,7 @@ function initCercaAutocomplete() {
           <div class="salvati-empty-sub">Scrivi una città o un indirizzo per trovare bagni vicini</div>
         </div>`;
     } else {
-      // Ricerca immediata nei bagni esistenti mentre si digita
-      const q = input.value.toLowerCase();
-      const risultati = tuttiBagni.filter(b =>
-        (b.nome||'').toLowerCase().includes(q) ||
-        (b.citta||'').toLowerCase().includes(q) ||
-        (b.indirizzo||'').toLowerCase().includes(q)
-      ).map(b => { b._distanza = 0; return b; });
-      if (risultati.length > 0) renderCercaRisultati(risultati, input.value);
+      renderCercaRisultati(risultati, input.value.trim(), true);
     }
   });
 
@@ -1309,36 +1404,28 @@ function initCercaAutocomplete() {
   if (cercaBtn) cercaBtn.addEventListener('click', () => cercaPerTesto(input.value));
 }
 
-function cercaPerTesto(testo) {
-  if (!testo.trim()) return;
-  if (!google || !google.maps) return;
-  
-  const geocoder = new google.maps.Geocoder();
-  geocoder.geocode({ address: testo + ', Italia' }, (results, status) => {
-    if (status === 'OK' && results[0]) {
-      const lat = results[0].geometry.location.lat();
-      const lng = results[0].geometry.location.lng();
-      
-      if (map) {
-        map.setCenter({ lat, lng });
-        map.setZoom(14);
-      }
-
-      const risultati = tuttiBagni.filter(b => {
-        if (!b.lat || !b.lng) return false;
-        const dist = calcolaDistanza(lat, lng, parseFloat(b.lat), parseFloat(b.lng));
-        b._distanza = dist;
-        return dist <= 2000;
-      });
-      risultati.sort((a, b) => a._distanza - b._distanza);
-      renderCercaRisultati(risultati, testo);
-    } else {
-      showToast('Luogo non trovato. Prova con un altro nome.');
-    }
-  });
+async function cercaPerTesto(testo) {
+  testo = testo.trim();
+  if (!testo) return;
+  if (cercaAutocomplete) cercaAutocomplete.annulla();
+  document.getElementById('cercaInput').blur();
+  try {
+    // Usa il primo suggerimento di Google
+    const [previsione] = await chiediSuggerimenti(testo, await nuovoTokenPlaces());
+    if (!previsione) { showToast('Luogo non trovato. Prova con un altro nome.'); return; }
+    const place = previsione.toPlace();
+    await place.fetchFields({ fields: ['location'] });
+    mostraBagniVicino(place.location.lat(), place.location.lng(),
+      previsione.mainText ? previsione.mainText.toString() : testo);
+  } catch (e) {
+    console.error('Cerca:', e);
+    showToast('Ricerca non disponibile. Riprova tra poco.');
+  }
 }
 
-function renderCercaRisultati(bagni, zona) {
+// perTesto = true: bagni trovati per nome mentre si scrive, senza distanza
+function renderCercaRisultati(bagni, zona, perTesto = false) {
+  zona = zona.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const el = document.getElementById('cercaRisultati');
   if (bagni.length === 0) {
     el.innerHTML = `
@@ -1352,13 +1439,13 @@ function renderCercaRisultati(bagni, zona) {
 
   el.innerHTML = `
     <div style="padding:0.65rem 1rem;font-size:0.75rem;color:var(--text2);background:#fff;border-bottom:1px solid var(--border);">
-      ${bagni.length} bagni trovati entro 2km da <strong>${zona}</strong>
+      ${bagni.length} ${bagni.length === 1 ? 'bagno trovato' : 'bagni trovati'} ${perTesto ? 'per' : 'entro 2km da'} <strong>${zona}</strong>
     </div>` +
     bagni.map(b => {
       const i = tuttiBagni.findIndex(x => x.id === b.id);
       const gratuito = b.gratuito === true || b.gratuito === 'TRUE' || b.gratuito === 'true';
       const voto = b.voto ? parseFloat(b.voto) : 0;
-      const dist = b._distanza < 1000 ? Math.round(b._distanza) + ' m' : (b._distanza/1000).toFixed(1) + ' km';
+      const dist = perTesto ? '' : b._distanza < 1000 ? Math.round(b._distanza) + ' m' : (b._distanza/1000).toFixed(1) + ' km';
       const cl = getIconClass(b.tipo);
       const ico = getIconSvg(b.tipo);
       const starsHtml = Array.from({length:5}, (_,j) =>
@@ -1798,6 +1885,8 @@ controllaLocalizzazione();
 caricaBagni();
 aggiornaBadgeNotifiche();
 </script>
+<!-- Google Maps: deve stare DOPO lo script qui sopra, che definisce initMap -->
+<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCCXEo-ZC3TmWEWY_lAsSo2ljoesKmwlHo&libraries=places&callback=initMap" async defer></script>
 
 
 <!-- LOCATION POPUP -->
@@ -1997,6 +2086,7 @@ function applicaSwipeDown(sheetEl, closeFn) {
   sheetEl.addEventListener('touchstart', (e) => {
     // Inizia solo se il touch parte dal handle o dalla parte alta della sheet
     startY = e.touches[0].clientY;
+    currentY = startY;
     dragging = true;
     sheetEl.style.transition = 'none';
   }, { passive: true });
