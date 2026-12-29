@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PeeMap - test autocomplete</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0 auto; max-width: 560px; padding: 16px; background: #f5f7fa; color: #111827; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 4px 0 12px; color: #4b5563; font-size: 14px; }
+  .box { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .box b { display: block; font-size: 15px; }
+  .stato { font-weight: 700; font-size: 14px; }
+  .ok { color: #15803d; } .ko { color: #b91c1c; } .attesa { color: #6b7280; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 6px 0 0; color: #374151; }
+  .campo { position: relative; }
+  input { box-sizing: border-box; width: 100%; font-size: 16px; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #111827; }
+  .tendina { position: absolute; left: 0; right: 0; top: 100%; z-index: 10; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; margin-top: 4px; overflow: hidden; box-shadow: 0 8px 20px rgba(0,0,0,.12); }
+  .voce { padding: 12px; font-size: 15px; border-bottom: 1px solid #eef2f7; cursor: pointer; }
+  .voce:last-child { border-bottom: 0; }
+  button { font-size: 16px; padding: 12px 16px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 600; width: 100%; }
+  .spazio { height: 260px; }
+</style>
+</head>
+<body>
+<h1>Test autocomplete PeeMap</h1>
+<p>I test partono da soli. Alla fine premi "Copia risultati" e incollali nella chat. La chiave API non viene mai mostrata.</p>
+
+<div id="risultati"></div>
+<button id="copia" type="button">Copia risultati</button>
+
+<p style="margin-top:20px"><strong>Prova a mano:</strong> scrivi una citt&agrave; o un indirizzo e tocca un suggerimento.</p>
+<div class="campo"><input id="prova" type="text" autocomplete="off" placeholder="Es. Perugia"></div>
+<pre id="scelta"></pre>
+<div class="spazio"></div>
+
+<script>
+const righe = [];
+let CHIAVE = '';
+
+function pulisci(t) {
+  t = String(t);
+  return CHIAVE ? t.split(CHIAVE).join('[CHIAVE]') : t;
+}
+
+function nuovoTest(nome) {
+  const box = document.createElement('div');
+  box.className = 'box';
+  const titolo = document.createElement('b');
+  titolo.textContent = nome;
+  const stato = document.createElement('span');
+  stato.className = 'stato attesa';
+  stato.textContent = 'in corso...';
+  const dettagli = document.createElement('pre');
+  box.append(titolo, stato, dettagli);
+  document.getElementById('risultati').append(box);
+  const riga = { nome, esito: 'in corso', testo: '' };
+  righe.push(riga);
+  return (ok, testo) => {
+    riga.esito = ok ? 'OK' : 'ERRORE';
+    riga.testo = pulisci(testo);
+    stato.className = 'stato ' + (ok ? 'ok' : 'ko');
+    stato.textContent = riga.esito;
+    dettagli.textContent = riga.testo;
+  };
+}
+
+function conTimeout(promessa, ms) {
+  return Promise.race([
+    promessa,
+    new Promise((_, no) => setTimeout(() => no(new Error('nessuna risposta dopo ' + ms / 1000 + ' s')), ms))
+  ]);
+}
+
+async function esegui(nome, funzione) {
+  const fine = nuovoTest(nome);
+  try {
+    fine(true, await conTimeout(funzione(), 12000));
+    return true;
+  } catch (e) {
+    fine(false, [e && e.name, e && e.code, e && e.message].filter(Boolean).join(' | ') || e);
+    return false;
+  }
+}
+
+window.gm_authFailure = () => nuovoTest('Avviso di Google sulla chiave')(false, 'gm_authFailure: Google ha rifiutato la chiave o il billing');
+
+async function leggiChiave() {
+  const r = await fetch('/index.html', { cache: 'no-store' });
+  if (!r.ok) throw new Error('index.html: HTTP ' + r.status);
+  const html = await r.text();
+  const url = (html.match(/https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"'`\s<]+/) || [])[0];
+  const k = url && url.match(/[?&;]key=([\w-]+)/);
+  if (!k) throw new Error('script di Google Maps con la chiave non trovato in index.html');
+  CHIAVE = k[1];
+  const usa = ['places.Autocomplete(', 'AutocompleteService', 'AutocompleteSuggestion', 'PlaceAutocompleteElement']
+    .filter(x => html.includes(x));
+  return 'URL Maps online: ' + url +
+    '\nAPI usate nel codice online: ' + (usa.join(', ') || 'nessuna') +
+    '\nPeso file: ' + html.length + ' caratteri' +
+    '\nUltima modifica: ' + (r.headers.get('last-modified') || 'n/d');
+}
+
+function caricaMaps() {
+  return new Promise((si, no) => {
+    window.mapsPronto = () => si('versione ' + google.maps.version);
+    const s = document.createElement('script');
+    s.src = 'https://maps.googleapis.com/maps/api/js?key=' + CHIAVE + '&v=weekly&loading=async&language=it&region=IT&callback=mapsPronto';
+    s.async = true;
+    s.onerror = () => no(new Error('script di Google Maps non caricato'));
+    document.head.append(s);
+  });
+}
+
+async function provaGeocoder() {
+  const { Geocoder } = await google.maps.importLibrary('geocoding');
+  const { results } = await new Geocoder().geocode({ address: 'Perugia', region: 'it' });
+  return results[0].formatted_address + ' ' + results[0].geometry.location.toUrlValue();
+}
+
+// Chiamata diretta: se fallisce, la risposta dice quale quota e con quale limite
+async function provaPlacesDiretta() {
+  const r = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': CHIAVE },
+    body: JSON.stringify({ input: 'Perugia', languageCode: 'it', includedRegionCodes: ['it'] })
+  });
+  const testo = await r.text();
+  if (!r.ok) throw new Error('HTTP ' + r.status + '\n' + testo);
+  return 'HTTP 200, suggerimenti: ' + (JSON.parse(testo).suggestions || []).length;
+}
+
+async function provaSuggestion() {
+  const { AutocompleteSuggestion, AutocompleteSessionToken } = await google.maps.importLibrary('places');
+  const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+    input: 'Perugia', language: 'it', region: 'it', includedRegionCodes: ['it'],
+    sessionToken: new AutocompleteSessionToken()
+  });
+  if (!suggestions.length) throw new Error('risposta vuota');
+  const place = suggestions[0].placePrediction.toPlace();
+  await place.fetchFields({ fields: ['formattedAddress', 'location', 'addressComponents'] });
+  return place.formattedAddress + ' ' + place.location.toUrlValue();
+}
+
+async function provaPhoton() {
+  const r = await fetch('https://photon.komoot.io/api/?q=perugia&limit=3');
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const d = await r.json();
+  if (!d.features.length) throw new Error('risposta vuota');
+  return d.features.map(f => [f.properties.name, f.properties.state].filter(Boolean).join(', ')).join(' / ');
+}
+
+// Tendina HTML normale: la stessa tecnica che andra' nell'app
+function creaTendina(input, onScelta) {
+  let token = null, timer = null, giro = 0;
+  const lista = document.createElement('div');
+  lista.className = 'tendina';
+  lista.hidden = true;
+  input.parentElement.append(lista);
+  const chiudi = () => { lista.hidden = true; lista.replaceChildren(); };
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const mio = ++giro;
+    const testo = input.value.trim();
+    if (testo.length < 3) return chiudi();
+    timer = setTimeout(async () => {
+      try {
+        const { AutocompleteSuggestion, AutocompleteSessionToken } = await google.maps.importLibrary('places');
+        token = token || new AutocompleteSessionToken();
+        const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+          input: testo, language: 'it', region: 'it', sessionToken: token
+        });
+        if (mio !== giro) return; // risposta vecchia, l'utente ha gia' scritto altro
+        chiudi();
+        for (const s of suggestions) {
+          if (!s.placePrediction) continue;
+          const voce = document.createElement('div');
+          voce.className = 'voce';
+          voce.textContent = s.placePrediction.text.toString();
+          voce.addEventListener('click', async () => {
+            giro++;
+            input.value = voce.textContent;
+            chiudi();
+            input.blur();
+            token = null;
+            try {
+              const place = s.placePrediction.toPlace();
+              await place.fetchFields({ fields: ['formattedAddress', 'location', 'addressComponents'] });
+              onScelta(null, place);
+            } catch (e) { onScelta(e); }
+          });
+          lista.append(voce);
+        }
+        lista.hidden = !lista.children.length;
+      } catch (e) {
+        if (mio === giro) { chiudi(); onScelta(e); }
+      }
+    }, 300);
+  });
+}
+
+(async () => {
+  if (!await esegui('1. File online e chiave', leggiChiave)) return;
+  if (await esegui('2. Google Maps JavaScript', caricaMaps)) {
+    await esegui('3. Geocoding API (bottone Cerca)', provaGeocoder);
+    await esegui('4. Places API (New), chiamata diretta', provaPlacesDiretta);
+    await esegui('5. Places API (New), come la usera\' l\'app', provaSuggestion);
+    creaTendina(document.getElementById('prova'), (errore, place) => {
+      const testo = errore
+        ? 'ERRORE: ' + errore.message
+        : 'Scelto: ' + place.formattedAddress + '\nlat,lng: ' + place.location.toUrlValue();
+      document.getElementById('scelta').textContent = pulisci(testo);
+    });
+  }
+  await esegui('6. Photon (alternativa gratuita)', provaPhoton);
+})();
+
+document.getElementById('copia').addEventListener('click', async e => {
+  const testo = navigator.userAgent + '\n\n' +
+    righe.map(r => r.nome + ': ' + r.esito + '\n' + r.testo).join('\n\n') +
+    '\n\nProva a mano: ' + (document.getElementById('scelta').textContent || 'non fatta');
+  try {
+    await navigator.clipboard.writeText(testo);
+    e.target.textContent = 'Copiato!';
+  } catch {
+    e.target.textContent = 'Copia non riuscita: fai uno screenshot';
+  }
+});
+</script>
+</body>
+</html>
